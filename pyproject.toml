@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "drongo-geo"
-version = "0.1.0"
+version = "0.2.0.dev0"
 description = "Direct georeferencing for drone video: from flight telemetry to where every pixel is on the ground"
 readme = "README.md"
 license = {text = "Apache-2.0"}
