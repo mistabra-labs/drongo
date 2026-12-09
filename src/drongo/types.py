@@ -47,6 +47,20 @@ class PoseSample:
         return replace(self, **kw)
 
 
+@dataclass(frozen=True, slots=True)
+class PoseSigma:
+    """Frame-to-frame (random) pose errors, one standard deviation.
+
+    Biases that are the same in every frame (a constant GPS offset or compass
+    error) shift all ground points together; leave them out when the question
+    is how much points move relative to each other across frames."""
+    pos_m: float = 0.0          # horizontal position, per axis
+    alt_m: float = 0.0
+    yaw_deg: float = 0.0
+    pitch_deg: float = 0.0
+    roll_deg: float = 0.0
+
+
 def wrap_deg(a: float) -> float:
     """Wrap to [-180, 180)."""
     return (a + 180.0) % 360.0 - 180.0

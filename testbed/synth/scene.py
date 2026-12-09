@@ -11,6 +11,10 @@ convex (or drawn bottom-up), so back-face culling settles its own faces.
   trees     : a trunk and a crown sphere, drawn as a sprite shaded for the
               current sun direction in camera coordinates.
   cars      : a body box with a cabin box on top.
+  masts     : thin towers, optionally with a crane jib at the top: tall static
+              objects that look like movers to a ground-plane motion model.
+  movers    : cars on the ground and birds in the air that move along timed
+              keyframes (they are drawn at the frame's pose time).
 
 Objects show parallax and occlusion as the camera moves. They are not part of
 the ground truth: the truth file describes the camera, and every ground point
@@ -57,6 +61,37 @@ class Building:
 
 
 @dataclass
+class Mast:
+    en: np.ndarray                   # (2,) foot of the tower, ENU metres
+    height_m: float
+    width_m: float = 1.6
+    jib_dir: Optional[np.ndarray] = None   # (2,) unit vector; None = no jib
+    jib_len_m: float = 0.0
+    counter_len_m: float = 0.0
+    bgr: tuple = (40, 150, 225)
+
+
+@dataclass
+class Mover:
+    kind: str                        # "car" | "bird"
+    keys: np.ndarray                 # (K, 4): t_s, east_m, north_m, height_m (linear in between, held outside)
+    bgr: tuple = (60, 60, 200)
+    size_m: float = 4.4              # car length or bird span
+
+    def at(self, t_s: float) -> tuple[np.ndarray, np.ndarray]:
+        """Position (E, N, z) and heading (unit E, N) at time t_s."""
+        k = np.asarray(self.keys, float)
+        pos = np.array([np.interp(t_s, k[:, 0], k[:, c]) for c in (1, 2, 3)])
+        j = int(np.clip(np.searchsorted(k[:, 0], t_s), 1, len(k) - 1))
+        d = k[j, 1:3] - k[j - 1, 1:3]
+        nd = np.linalg.norm(d)
+        return pos, (d / nd if nd > 1e-9 else np.array([0.0, 1.0]))
+
+    def truth(self) -> dict:
+        return {"kind": self.kind, "size_m": self.size_m, "keys_t_e_n_z": np.asarray(self.keys).round(3).tolist()}
+
+
+@dataclass
 class Scene:
     buildings: list = field(default_factory=list)
     tree_en: list = field(default_factory=list)          # crown centre ground position
@@ -67,6 +102,8 @@ class Scene:
     car_dir: list = field(default_factory=list)
     car_bgr: list = field(default_factory=list)
     car_len: list = field(default_factory=list)
+    masts: list = field(default_factory=list)            # Mast
+    movers: list = field(default_factory=list)           # Mover
 
     def freeze(self) -> "Scene":
         """Lists -> arrays (call once generation is finished)."""
@@ -257,6 +294,19 @@ def draw_scene(img: np.ndarray, geom, scene: Scene, mip, haze_rgb: np.ndarray, v
             ok &= rad > 3.0                                            # smaller cars: the painted ones suffice
         dist = np.linalg.norm(X - cam.C, axis=1)
         items += [(dist[i], kind, i) for i in np.where(ok)[0]]
+    t_s = geom.pose.t_ms / 1000.0
+    for i, m in enumerate(scene.masts):
+        X = np.array([m.en[0], m.en[1], m.height_m / 2])
+        uv, depth = cam.project(X)
+        if depth[0] > 1.0:
+            items.append((float(np.linalg.norm(X - cam.C)), "m", i))
+    mover_state = {}
+    for i, mv in enumerate(scene.movers):
+        pos, d = mv.at(t_s)
+        uv, depth = cam.project(pos)
+        if depth[0] > 1.0 and -50 < uv[0, 0] < cam.w + 50 and -50 < uv[0, 1] < cam.h + 50:
+            mover_state[i] = (pos, d)
+            items.append((float(np.linalg.norm(pos - cam.C)), "v", i))
     items.sort(key=lambda t: -t[0])
     sprites = tree_sprites(cam.R) if len(scene.tree_en) else None
     for dist, kind, i in items:
@@ -265,6 +315,10 @@ def draw_scene(img: np.ndarray, geom, scene: Scene, mip, haze_rgb: np.ndarray, v
             _draw_building(img, cam, scene.buildings[i], mip, haze_rgb, haze)
         elif kind == "t":
             _draw_tree(img, cam, scene, i, sprites, haze_rgb, haze)
+        elif kind == "m":
+            _draw_mast(img, cam, scene.masts[i], haze_rgb, haze)
+        elif kind == "v":
+            _draw_mover(img, cam, scene.movers[i], *mover_state[i], haze_rgb, haze)
         else:
             _draw_car(img, cam, scene, i, haze_rgb, haze)
 
@@ -422,3 +476,26 @@ def _draw_car(img, cam, scene, i, haze_rgb, haze):
     glass = np.array([55, 45, 40], np.float32)
     _box(img, cam, c, d, L, 1.8, 0.25, 0.85, col, col * 0.9, haze_rgb, haze)
     _box(img, cam, c - d * 0.25, d, L * 0.5, 1.6, 0.85, 1.4, col * 0.97, glass, haze_rgb, haze)
+
+
+def _draw_mast(img, cam, m: Mast, haze_rgb, haze):
+    col = np.asarray(m.bgr, np.float32)
+    _box(img, cam, np.asarray(m.en, float), np.array([1.0, 0.0]), m.width_m, m.width_m, 0.0, m.height_m,
+         col, col * 0.85, haze_rgb, haze)
+    if m.jib_dir is not None and m.jib_len_m > 0:
+        d = np.asarray(m.jib_dir, float)
+        c = np.asarray(m.en, float) + d * (m.jib_len_m - m.counter_len_m) / 2
+        _box(img, cam, c, d, m.jib_len_m + m.counter_len_m, 1.2, m.height_m, m.height_m + 1.4,
+             col, col * 0.85, haze_rgb, haze)
+
+
+def _draw_mover(img, cam, mv: Mover, pos, d, haze_rgb, haze):
+    col = np.asarray(mv.bgr, np.float32)
+    if mv.kind == "car":
+        glass = np.array([55, 45, 40], np.float32)
+        c = pos[:2]
+        _box(img, cam, c, d, mv.size_m, 1.8, 0.25, 0.85, col, col * 0.9, haze_rgb, haze)
+        _box(img, cam, c - d * 0.25, d, mv.size_m * 0.5, 1.6, 0.85, 1.4, col * 0.97, glass, haze_rgb, haze)
+    else:
+        s = mv.size_m
+        _box(img, cam, pos[:2], d, s * 0.5, s, pos[2] - 0.12, pos[2] + 0.12, col, col * 0.8, haze_rgb, haze)

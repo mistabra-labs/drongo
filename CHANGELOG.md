@@ -20,6 +20,19 @@ and the project uses [Semantic Versioning](https://semver.org/) (pre-1.0: minor 
   truth; the built-in synthetic clip is now rendered over the 3D urban terrain.
 - `testbed.synth.mp4meta.add_meta_track` / `embed_telemetry`: add a DJI metadata track to an
   existing video MP4.
+- `fit_fixed_point` (`drongo.parallax`): is there one fixed point, at some height, that explains a
+  pixel track seen from a moving camera? Closed-form height, weighted RMS spread and reduced
+  chi-square; no ground model needed (terrain relief is a fixed point at a non-zero height).
+  `rays_from(geometries, uv)` and `chi2_red_quantile(p, dof)` go with it.
+- `FrameGeometry.en_covariance(uv, h_m, pixel_sigma_px=..., pose_sigma=PoseSigma(...))`: covariance
+  of a ground point from random pixel and pose errors (linear propagation).
+- `TelemetryTrack(positions="fixes", max_hold_ms=500)`: positions are interpolated between distinct
+  GPS fixes. Receivers that write each fix for several samples (10 Hz fixes in 30 fps telemetry)
+  no longer produce a staircase track; positions held longer than `max_hold_ms` are kept as standing
+  still. This is the new default; `positions="samples"` restores the previous behaviour.
+- Demo clips: `--objects` adds cranes, moving cars and birds in view of the flight, with their
+  keyframes in the truth file (`testbed.synth.objects`); `--gps-fix-every N` repeats each recorded
+  GPS fix for N samples.
 
 ### Fixed
 - `testbed/synth/` was excluded by `.gitignore`, so the synthetic-data package the tests import was

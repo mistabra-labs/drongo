@@ -36,6 +36,7 @@ from drongo import CameraModel, FrameGeometry, PoseSample, TelemetryTrack, write
 from .encode import VideoWriter
 from .flights import FLIGHTS
 from .mp4meta import embed_telemetry
+from .objects import objects_truth, place_objects
 from .render import Look, MipTexture, render_rgb
 from .scenario import DJI_CONSUMER, Scenario, TelemetryNoise
 from .terrain import TERRAINS, load_orthophoto
@@ -53,6 +54,9 @@ def recorded_telemetry(sc: Scenario, noise: TelemetryNoise, ground_msl_m: float 
         p = track.at(truth.t_ms, extrapolate_ms=10_000)
         if p is not None:
             out.append(p.with_(alt_msl_m=p.alt_agl_m + ground_msl_m))
+    k = max(1, int(noise.gps_fix_every))
+    if k > 1:                                    # receivers that repeat a fix for several samples
+        out = [p.with_(lat_deg=out[i - i % k].lat_deg, lon_deg=out[i - i % k].lon_deg) for i, p in enumerate(out)]
     return out
 
 
@@ -134,13 +138,17 @@ def main(argv=None) -> None:
     ap.add_argument("--terrain-half-m", type=float, default=300.0,
                     help="terrain extends this far from the origin; memory grows with (half / res)^2")
     ap.add_argument("--crf", type=int, default=21, help="H.264 quality (lower = better, larger)")
+    ap.add_argument("--objects", action="store_true",
+                    help="add cranes, moving cars and birds in view (truth in the truth file)")
+    ap.add_argument("--gps-fix-every", type=int, default=1,
+                    help="repeat each GPS fix for N samples (e.g. 3: 10 Hz fixes in 30 fps telemetry)")
     ap.add_argument("--out", type=Path, default=Path("demo_clips"))
     a = ap.parse_args(argv)
 
     w, h = (int(v) for v in a.size.lower().split("x"))
     camera = CameraModel.preset(a.camera)
     noise = DJI_CONSUMER if a.noise == "dji" else TelemetryNoise()
-    noise = dataclasses.replace(noise, time_offset_ms=a.offset_ms, seed=a.seed)
+    noise = dataclasses.replace(noise, time_offset_ms=a.offset_ms, seed=a.seed, gps_fix_every=a.gps_fix_every)
     terrains = ["image"] if a.image else (sorted(TERRAINS) if a.all else [a.terrain])
     flights = sorted(FLIGHTS) if a.all else [a.flight]
 
@@ -154,9 +162,18 @@ def main(argv=None) -> None:
             dur = a.duration_s or DEFAULT_DURATION_S[flight]
             sc = _flight(flight, camera, a.fps, dur, a.seed, a.wind)
             name = f"{a.image.stem if a.image else terrain}_{flight}"
+            meta = {"terrain": terrain, "flight": flight, "seed": a.seed}
+            if mip.tex.scene is None:                       # orthophoto: no procedural objects
+                from .scene import Scene
+                mip.tex.scene = Scene().freeze()
+            scene = mip.tex.scene
+            scene.masts, scene.movers = [], []
+            if a.objects:
+                name += "_objects"
+                scene.masts, scene.movers = place_objects(sc, camera, w, h, np.random.default_rng(a.seed), scene)
+                meta["objects"] = objects_truth(scene.masts, scene.movers)
             print(f"  {name}: {len(sc.poses)} frames at {w}x{h}", flush=True)
-            files = render_clip(sc, mip, camera, a.out, name, w, h, noise, a.telemetry, look, a.crf,
-                                meta={"terrain": terrain, "flight": flight, "seed": a.seed})
+            files = render_clip(sc, mip, camera, a.out, name, w, h, noise, a.telemetry, look, a.crf, meta=meta)
             for k, p in files.items():
                 print(f"    {k:15s} {p}")
         del mip

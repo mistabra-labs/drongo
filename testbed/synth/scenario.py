@@ -109,6 +109,7 @@ class TelemetryNoise:
     pitch_bias_deg: float = 0.0
     time_offset_ms: int = 0
     sample_every: int = 1
+    gps_fix_every: int = 1                  # a new GPS fix every N recorded samples, repeated in between
     quantize_deg: Optional[float] = None    # e.g. 0.1 for SRT one-decimal angles
     seed: int = 0
 

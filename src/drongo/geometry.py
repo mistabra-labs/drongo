@@ -8,7 +8,7 @@ import numpy as np
 
 from .camera import CameraModel, Intrinsics
 from .frames import FlatGround, GroundModel, LocalFrame
-from .types import ArrayN2, Mat3, PoseSample, as_n2
+from .types import ArrayN2, Mat3, PoseSample, PoseSigma, as_n2
 
 
 def rotation_world_from_cam(yaw_deg: float, pitch_deg: float, roll_deg: float) -> Mat3:
@@ -241,6 +241,53 @@ class FrameGeometry:
         dy = self.pixel_to_en(uv + [0.0, 1.0]) - p
         area = np.abs(dx[:, 0] * dy[:, 1] - dx[:, 1] * dy[:, 0])
         return np.sqrt(area)
+
+    def en_covariance(self, uv: ArrayN2, h_m=0.0, *, pixel_sigma_px: float = 0.0,
+                      pose_sigma: Optional[PoseSigma] = None) -> np.ndarray:
+        """Covariance (N, 2, 2), in m^2, of pixel_to_en(uv, h_m) from a random
+        pixel error (isotropic, pixel_sigma_px) and random pose errors.
+
+        Linear propagation with numerical derivatives: the pixel is moved by
+        +-0.5 px, the angles by +-0.01 deg and the camera height by +-0.05 m.
+        Angle perturbations use the pose angles, so they apply to geometries
+        built from a pose (not from an explicit R_world_from_cam). Rows whose
+        ray misses the surface are NaN."""
+        uv = as_n2(uv)
+        h = np.broadcast_to(np.asarray(h_m, float), (len(uv),))
+        cov = np.zeros((len(uv), 2, 2))
+
+        def add(j, sigma):                       # j: derivative per unit, (N, 2)
+            cov[:] += (sigma ** 2) * np.einsum("ni,nj->nij", j, j)
+
+        if pixel_sigma_px:
+            for d in ([0.5, 0.0], [0.0, 0.5]):
+                j = (self.pixel_to_en(uv + d, h) - self.pixel_to_en(uv - d, h))   # per 1 px
+                add(j, pixel_sigma_px)
+        ps = pose_sigma or PoseSigma()
+        if ps.pos_m:
+            cov[:, 0, 0] += ps.pos_m ** 2
+            cov[:, 1, 1] += ps.pos_m ** 2
+        steps = [("gimbal_yaw_deg", ps.yaw_deg, 0.01), ("gimbal_pitch_deg", ps.pitch_deg, 0.01),
+                 ("gimbal_roll_deg", ps.roll_deg, 0.01)]
+        kw = dict(min_depression_deg=self.min_depression_deg, max_range_m=self.max_range_m)
+        for field, sigma, eps in steps:
+            if not sigma:
+                continue
+            pts = []
+            for sgn in (1, -1):
+                pose = self.pose.with_(**{field: getattr(self.pose, field) + sgn * eps})
+                g = FrameGeometry(pose, self.intrinsics, self.frame, self.ground, camera_enu_m=self._C, **kw)
+                pts.append(g.pixel_to_en(uv, h))
+            add((pts[0] - pts[1]) / (2 * eps), sigma)
+        if ps.alt_m:
+            eps = 0.05
+            pts = [FrameGeometry(self.pose, self.intrinsics, self.frame, self.ground, R_world_from_cam=self._R,
+                                 camera_enu_m=self._C + [0, 0, sgn * eps], **kw).pixel_to_en(uv, h)
+                   for sgn in (1, -1)]
+            add((pts[0] - pts[1]) / (2 * eps), ps.alt_m)
+        bad = ~np.all(np.isfinite(self.pixel_to_en(uv, h)), axis=1)
+        cov[bad] = np.nan
+        return cov
 
     def ground_range_m(self, uv: ArrayN2) -> np.ndarray:
         return np.linalg.norm(self.pixel_to_en(uv) - self._C[:2], axis=1)

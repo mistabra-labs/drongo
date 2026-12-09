@@ -15,7 +15,11 @@ yields samples wins. Appends one explanatory line per reader to `diagnostics` if
 alt_msl_m=None, body_yaw_deg=None, velocity_enu_ms=None, source=TelemetrySourceKind.MANUAL`.
 `with_(**changes)` returns a copy.
 
-### `class TelemetryTrack(samples=(), time_offset_ms=0, *, extrapolation="linear", baseline_ms=300)`
+### `class TelemetryTrack(samples=(), time_offset_ms=0, *, extrapolation="linear", baseline_ms=300, positions="fixes", max_hold_ms=500)`
+`positions="fixes"`: positions are interpolated between distinct GPS fixes, so a fix repeated over
+several samples does not make a staircase; a position held longer than `max_hold_ms` counts as
+standing still. `positions="samples"`: interpolate between consecutive samples.
+
 | Member | |
 |---|---|
 | `at(t_ms, *, extrapolate_ms=0) -> PoseSample \| None` | Pose at video time t (+ offset); interpolated; extrapolated up to `extrapolate_ms` past the newest sample; the first sample held up to `extrapolate_ms` before it |
@@ -76,11 +80,32 @@ one from a provider.
 | `gsd_m_per_px(uv=None)` | Metres per pixel (image centre if `uv` omitted) |
 | `ground_range_m(uv)`, `view_angle_deg(uv)` | Distance from the point below the camera; angle from straight down |
 | `rays_world(uv)` | Unit rays in ENU |
+| `en_covariance(uv, h_m=0, *, pixel_sigma_px=0, pose_sigma=None)` | (N, 2, 2) covariance in m&sup2; of `pixel_to_en` from random pixel and pose errors (`PoseSigma`) |
 | `camera_enu_m`, `R_world_from_cam`, `img_size`, `pose`, `intrinsics`, `frame`, `ground` | Properties |
 
 ### `class Footprint` (frozen)
 `corners_en`, `corners_lat_lon` (top-left, top-right, bottom-right, bottom-left), `clip_row_px`,
 `area_m2`; `contains_en(en)`, `to_geojson(properties=None)`.
+
+### `class PoseSigma(pos_m=0, alt_m=0, yaw_deg=0, pitch_deg=0, roll_deg=0)` (frozen)
+Frame-to-frame (random) pose errors, one standard deviation. Constant biases move all points
+together; leave them out when comparing points across frames.
+
+## Fixed points and parallax (`drongo.parallax`)
+
+### `fit_fixed_point(origins, directions, sigma_m=None, *, h_range=(-inf, inf), clearance_m=0.0, min_slope_deg=1.0) -> FixedPointFit | None`
+Best single fixed point for a set of rays (camera centres and directions, (N, 3) ENU), at the
+height that minimises the spread of the rays' crossings with a horizontal plane (closed form).
+Rays may point down (point below the camera) or up (above it), not both. `clearance_m` keeps the
+height away from the camera height, where all rays meet. Decide with `chi2_red`, using `sigma_m`
+computed at the fitted height (e.g. from `en_covariance`), not with `rms_m`.
+
+### `class FixedPointFit` (frozen)
+`en`, `h_m`, `rms_m`, `chi2_red`, `dof`, `n`, `h_bounded`, `parallax_m_per_m` (0: height not
+observable, camera not moving), `points_en(h_m=None)` (each ray's crossing at that height).
+
+### `rays_from(geometries, uv) -> (origins, directions)` / `chi2_red_quantile(p, dof) -> float`
+One pixel per `FrameGeometry`; reduced chi-square quantile (Wilson-Hilferty).
 
 ### Functions
 `relative_homography(a, b, h_m=0)` &mdash; image a &rarr; image b through the ground plane.

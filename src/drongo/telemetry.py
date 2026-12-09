@@ -24,12 +24,26 @@ class TelemetryTrack:
           that repeat the same GPS fix for several samples.
       "hold": repeat the newest sample.
     Before the first sample the first sample is held.
+
+    Positions (`positions`):
+      "fixes" (default): many receivers produce a new GPS fix less often than
+          the telemetry is written (e.g. 10 Hz fixes in 30 Hz samples), so the
+          same position repeats and then jumps, a staircase. Positions are
+          interpolated between the first samples of successive distinct fixes
+          instead. A position held for longer than `max_hold_ms` is treated as
+          the aircraft standing still, not as a stale fix, and is kept as it is.
+          After the newest fix (live, or at the end of a recording) the motion
+          between the last two fixes is continued for up to `max_hold_ms`.
+          Angles and altitude are interpolated per sample as before.
+      "samples": interpolate between consecutive samples, repeats included.
     """
 
     EXTRAPOLATION_MODES = ("linear", "hold")
+    POSITION_MODES = ("fixes", "samples")
 
     def __init__(self, samples: Iterable[PoseSample] = (), time_offset_ms: int = 0, *,
-                 extrapolation: str = "linear", baseline_ms: int = 300) -> None:
+                 extrapolation: str = "linear", baseline_ms: int = 300,
+                 positions: str = "fixes", max_hold_ms: int = 500) -> None:
         if extrapolation not in self.EXTRAPOLATION_MODES:
             raise ValueError(f"extrapolation must be one of {self.EXTRAPOLATION_MODES}")
         self._s: list[PoseSample] = sorted(samples, key=lambda s: s.t_ms)
@@ -37,6 +51,16 @@ class TelemetryTrack:
         self._offset = int(time_offset_ms)
         self.extrapolation = extrapolation
         self.baseline_ms = int(baseline_ms)
+        if positions not in self.POSITION_MODES:
+            raise ValueError(f"positions must be one of {self.POSITION_MODES}")
+        self.positions = positions
+        self.max_hold_ms = int(max_hold_ms)
+        self._kt: list[int] = []                 # position knots: times of distinct fixes
+        self._kll: list[tuple[float, float]] = []
+        self._run_start: Optional[PoseSample] = None
+        self._last_seen: Optional[PoseSample] = None
+        for smp in self._s:
+            self._add_knot(smp)
 
     # ---- construction / live ingest
     def append(self, sample: PoseSample) -> None:
@@ -44,9 +68,11 @@ class TelemetryTrack:
             raise ValueError(f"out-of-order sample t={sample.t_ms} < {self._t[-1]}")
         self._s.append(sample)
         self._t.append(sample.t_ms)
+        self._add_knot(sample)
 
     def with_time_offset(self, offset_ms: int) -> "TelemetryTrack":
-        return TelemetryTrack(self._s, offset_ms, extrapolation=self.extrapolation, baseline_ms=self.baseline_ms)
+        return TelemetryTrack(self._s, offset_ms, extrapolation=self.extrapolation, baseline_ms=self.baseline_ms,
+                            positions=self.positions, max_hold_ms=self.max_hold_ms)
 
     # ---- properties
     @property
@@ -86,11 +112,48 @@ class TelemetryTrack:
             return self._extrapolate(t, int(round(t_ms)))
         i = bisect.bisect_right(self._t, t)
         if i >= len(self._s):
-            return self._s[-1].with_(t_ms=int(round(t_ms)))
-        a, b = self._s[i - 1], self._s[i]
-        dt = b.t_ms - a.t_ms
-        u = 0.0 if dt == 0 else (t - a.t_ms) / dt
-        return _interp(a, b, u, int(round(t_ms)))
+            p = self._s[-1].with_(t_ms=int(round(t_ms)))
+        else:
+            a, b = self._s[i - 1], self._s[i]
+            dt = b.t_ms - a.t_ms
+            u = 0.0 if dt == 0 else (t - a.t_ms) / dt
+            p = _interp(a, b, u, int(round(t_ms)))
+        if self.positions == "fixes":
+            lat, lon = self._position_at(t)
+            p = p.with_(lat_deg=lat, lon_deg=lon)
+        return p
+
+    # ---- GPS fixes (positions="fixes")
+    def _add_knot(self, smp: PoseSample) -> None:
+        pos = (smp.lat_deg, smp.lon_deg)
+        last, self._last_seen = self._last_seen, smp
+        if last is None:
+            self._kt.append(smp.t_ms); self._kll.append(pos); self._run_start = smp
+            return
+        if pos == (last.lat_deg, last.lon_deg):
+            return                                         # the same fix, repeated
+        if last.t_ms - self._run_start.t_ms > self.max_hold_ms:   # held long: standing still
+            self._kt.append(last.t_ms); self._kll.append((last.lat_deg, last.lon_deg))
+        self._kt.append(smp.t_ms); self._kll.append(pos)
+        self._run_start = smp
+
+    def _position_at(self, t: float) -> tuple[float, float]:
+        kt, kll = self._kt, self._kll
+        if t <= kt[0]:
+            return kll[0]
+        i = bisect.bisect_right(kt, t)
+        if i < len(kt):
+            if kt[i] == kt[i - 1]:
+                return kll[i]
+            u = (t - kt[i - 1]) / (kt[i] - kt[i - 1])
+            return (lerp(kll[i - 1][0], kll[i][0], u), lerp(kll[i - 1][1], kll[i][1], u))
+        # after the newest fix: continue the last fix-to-fix motion while the fix may be stale
+        held = self._t[-1] - self._run_start.t_ms
+        if len(kt) < 2 or held > self.max_hold_ms or kt[-1] == kt[-2]:
+            return kll[-1]
+        dt = min(t - kt[-1], float(self.max_hold_ms))
+        v = ((kll[-1][0] - kll[-2][0]) / (kt[-1] - kt[-2]), (kll[-1][1] - kll[-2][1]) / (kt[-1] - kt[-2]))
+        return (kll[-1][0] + v[0] * dt, kll[-1][1] + v[1] * dt)
 
 
     def _extrapolate(self, t: float, t_ms: int) -> PoseSample:
