@@ -8,7 +8,7 @@ from .telemetry import DjiSrtReader, TelemetryReader, TelemetryTrack, open_telem
 from .dji_embedded import DjiEmbeddedReader, DjiPacketDecoder, iter_dji_packets
 from .types import PoseSample, PoseSigma, TelemetrySourceKind, lerp_angle_deg, wrap_deg
 
-__version__ = "0.2.0.dev0"
+__version__ = "0.2.0"
 
 __all__ = [
     "CameraModel", "Intrinsics", "FlatGround", "GroundModel", "LocalFrame",

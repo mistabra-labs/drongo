@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/) (pre-1.0: minor 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
 ### Added
 - Demo clip generator (`python -m testbed.synth.demo`): procedural nature and urban terrains,
   realistic survey / orbit / cruise / hover-pan flights, 3D buildings, trees and cars with sun
