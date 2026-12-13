@@ -81,11 +81,12 @@ one from a provider.
 | `ground_range_m(uv)`, `view_angle_deg(uv)` | Distance from the point below the camera; angle from straight down |
 | `rays_world(uv)` | Unit rays in ENU |
 | `en_covariance(uv, h_m=0, *, pixel_sigma_px=0, pose_sigma=None)` | (N, 2, 2) covariance in m&sup2; of `pixel_to_en` from random pixel and pose errors (`PoseSigma`) |
+| `pixel_to_crs(uv, crs, h_m=0)` / `crs_to_pixel(xy, crs, h_m=0)` | Pixels &harr; x, y in a CRS (`'utm'`, `'itm'`, `'EPSG:…'`); needs `[gis]` |
 | `camera_enu_m`, `R_world_from_cam`, `img_size`, `pose`, `intrinsics`, `frame`, `ground` | Properties |
 
 ### `class Footprint` (frozen)
 `corners_en`, `corners_lat_lon` (top-left, top-right, bottom-right, bottom-left), `clip_row_px`,
-`area_m2`; `contains_en(en)`, `to_geojson(properties=None)`.
+`area_m2`; `contains_en(en)`, `to_geojson(properties=None)`, `to_crs(crs)` &rarr; (4, 2) x, y (needs `[gis]`).
 
 ### `class PoseSigma(pos_m=0, alt_m=0, yaw_deg=0, pitch_deg=0, roll_deg=0)` (frozen)
 Frame-to-frame (random) pose errors, one standard deviation. Constant biases move all points
@@ -114,3 +115,27 @@ One pixel per `FrameGeometry`; reduced chi-square quantile (Wilson-Hilferty).
 
 `drongo.rectify.rectify_roi(image, geom, roi_en, gsd_m, h_m=0, border_value=0)` (needs OpenCV):
 north-up image of the ENU rectangle `(E0, N0, E1, N1)` at `gsd_m` metres per pixel.
+
+`utm_crs_for(lat_deg, lon_deg) -> str` &mdash; EPSG code of the WGS84 UTM zone, e.g. `"EPSG:32636"` (pure Python).
+
+## GIS outputs (`drongo.gis`, needs `pip install "drongo-geo[gis,cv]"`)
+
+Guide: [gis.md](gis.md). `crs` arguments accept `"utm"` (zone from the position), `"itm"`
+(EPSG:2039), `"wgs84"` or any pyproj CRS string. CRS coordinates are (x, y).
+
+| Name | |
+|---|---|
+| `Projector(crs)` | `from_lat_lon(lat_lon) -> xy`, `to_lat_lon(xy) -> lat_lon`, `is_geographic`, `name`, `epsg`, `projjson()`, `wkt()`, `operation_at(lat, lon)` (datum transformation and its accuracy) |
+| `to_crs(lat_lon, crs)`, `from_crs(xy, crs)` | One-off conversions |
+| `utm_crs_for(lat, lon)`, `utm_zone(lat, lon) -> (zone, north)`, `resolve_crs(crs, lat, lon)` | Zone choice and aliases; `ITM`, `WGS84` constants |
+| `RasterGrid(crs, x0, y0, xres, yres, width, height)` | North-up grid; (x0, y0) is the outer top-left corner. `transform` (GDAL), `bounds`, `pixel_to_xy`, `xy_to_pixel`, `covering(xy, crs, xres, yres=None, margin=0)` |
+| `grid_for_frame(geom, crs="utm", gsd_m=None, *, h_m=0, max_range_m=None, max_pixels=50e6)` | Grid covering the frame's visible ground; `ValueError` if no ground or too large |
+| `default_gsd_m(geom)` | Mid-ground resolution, rounded down to 2 significant digits |
+| `rectify_to_grid(image, geom, grid, *, h_m=0, interpolation=None) -> Rectified` | `image`, `mask`, `grid`, `h_m`, `affine_residual_m` |
+| `write_geotiff(path, image, grid, *, mask=None, bgr=True, cog=False, compress="deflate", tags=None)` | Mask becomes an alpha band; tags stored as `DRONGO_<KEY>` metadata |
+| `export_frame_geotiff(path, image, geom, *, crs="utm", gsd_m=None, h_m=0, max_range_m=None, cog=False, bgr=True, estimate=None, tags=None, max_pixels=50e6) -> Rectified` | All of the above in one call, with pose and uncertainty metadata |
+| `write_geoparquet(path, geometries, columns=None, *, crs="EPSG:4326", compression="zstd")` | Shapely geometries (None allowed) + columns, GeoParquet 1.1 |
+| `read_geoparquet(path) -> (geometries, columns, geo_metadata)` | |
+| `points_to_geoparquet(path, lat_lon, columns=None, *, crs="utm")` | NaN points get a null geometry |
+| `frames_table(provider, times_ms, w, h, *, crs="utm", geometry="footprint")` / `frames_to_geoparquet(path, ...)` | One row per frame: pose, camera x/y, GSD, footprint area, uncertainties; footprint polygon or camera point |
+| `cli.export_clip(video, out, camera, ...)` / `python -m drongo.gis` | Whole clip to GeoTIFFs + GeoParquet; see [gis.md](gis.md) |

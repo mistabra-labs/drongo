@@ -45,7 +45,7 @@ def clip_dir(tmp_path_factory):
 def ns(clip_dir):
     """Namespace after running all Quick start blocks."""
     blocks = quickstart_blocks()
-    assert len(blocks) >= 7
+    assert len(blocks) >= 8
     env: dict = {"__name__": "__quickstart__"}
     cwd = os.getcwd()
     os.chdir(clip_dir)
@@ -106,3 +106,18 @@ def test_7_live(ns):
     assert ns["decoder"].encoding == "int"
     assert 30 <= len(ns["live"]) <= 33                  # packets up to ~1 s at 30 fps
     assert ns["g_now"] is not None and ns["g_now"].pose.t_ms == ns["newest"] + 150
+
+
+def test_8_gis(ns):
+    rasterio = pytest.importorskip("rasterio")
+    from drongo import gis
+    assert ns["feet_itm"].shape == (2, 2) and np.all(np.isfinite(ns["feet_itm"]))
+    assert 150_000 < ns["feet_itm"][0, 0] < 300_000            # ITM eastings in Israel
+    assert ns["corners_utm"].shape == (4, 2)
+    with rasterio.open(ns["_dir"] / "frame_1s.tif") as src:
+        assert src.crs.to_epsg() == 2039 and src.count == 2   # gray + alpha
+        assert src.tags(ns="IMAGE_STRUCTURE").get("LAYOUT") == "COG"
+    geoms, cols, geo = gis.read_geoparquet(ns["_dir"] / "footprints.parquet")
+    assert len(geoms) == 6 and geo["columns"]["geometry"]["crs"]["id"]["code"] == 2039
+    geoms, cols, _ = gis.read_geoparquet(ns["_dir"] / "detections.parquet")
+    assert len(geoms) == 2 and cols["width_m"] == pytest.approx(list(ns["width_m"]))

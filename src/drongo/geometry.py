@@ -48,6 +48,13 @@ class Footprint:
             inside &= cross * s >= -1e-9
         return inside
 
+    def to_crs(self, crs: str) -> ArrayN2:
+        """Corners (4, 2) as x, y in a CRS: 'EPSG:32636', 'utm', 'itm', ...
+        (needs pyproj: pip install "drongo-geo[gis]")."""
+        from .gis.crs import Projector, resolve_crs
+        lat, lon = self.corners_lat_lon.mean(axis=0)
+        return Projector(resolve_crs(crs, lat, lon)).from_lat_lon(self.corners_lat_lon)
+
     def to_geojson(self, properties: Optional[dict] = None) -> dict:
         ring = [[float(lo), float(la)] for la, lo in self.corners_lat_lon]
         ring.append(ring[0])
@@ -152,6 +159,20 @@ class FrameGeometry:
 
     def lat_lon_to_pixel(self, lat_lon: ArrayN2, h_m=0.0) -> ArrayN2:
         return self.en_to_pixel(self.frame.to_enu(lat_lon), h_m)
+
+    def pixel_to_crs(self, uv: ArrayN2, crs: str, h_m=0.0) -> ArrayN2:
+        """Pixels -> x, y in a CRS ('EPSG:2039', 'utm', 'itm', ...); NaN where the
+        ray misses the ground. 'utm' picks the zone of the camera position.
+        Needs pyproj (pip install "drongo-geo[gis]")."""
+        from .gis.crs import Projector, resolve_crs
+        return Projector(resolve_crs(crs, self.pose.lat_deg, self.pose.lon_deg)).from_lat_lon(
+            self.pixel_to_lat_lon(uv, h_m))
+
+    def crs_to_pixel(self, xy: ArrayN2, crs: str, h_m=0.0) -> ArrayN2:
+        """x, y in a CRS -> raw pixels (NaN behind the camera). Needs pyproj."""
+        from .gis.crs import Projector, resolve_crs
+        return self.lat_lon_to_pixel(
+            Projector(resolve_crs(crs, self.pose.lat_deg, self.pose.lon_deg)).to_lat_lon(xy), h_m)
 
     # ---- homographies (planar ground at level + h_m)
     def H_img_from_ground(self, h_m: float = 0.0) -> Mat3:
