@@ -38,6 +38,65 @@ g = provider.geometry(t_ms=12_500, img_w_px=3840, img_h_px=2160)
 g.pixel_to_lat_lon([[1920, 1600], [2400, 1450]])     # -> [[lat, lon], [lat, lon]]
 ```
 
+## Features
+
+<table>
+<tr>
+<td width="33%" valign="top">
+<a href="#2-put-detections-on-the-map"><img src="https://raw.githubusercontent.com/mistabra-labs/drongo/main/docs/assets/cards/pixel-to-map.jpg" alt="Every pixel on the map" width="100%"></a><br>
+<b>Every pixel on the map</b><br>
+Pixel &harr; latitude/longitude for straight-down, oblique and rolled views, by exact ray&ndash;ground intersection. Points above the ground: give their height.
+</td>
+<td width="33%" valign="top">
+<a href="#4-footprints-as-geojson"><img src="https://raw.githubusercontent.com/mistabra-labs/drongo/main/docs/assets/cards/any-angle.jpg" alt="Footprints at any angle" width="100%"></a><br>
+<b>Footprints at any angle</b><br>
+Frame and tile footprints clipped at the horizon, ground resolution per pixel, and the homography between any two frames.
+</td>
+<td width="33%" valign="top">
+<a href="#8-gis-layers-itm--utm-coordinates-geotiff-geoparquet-needs-gis"><img src="https://raw.githubusercontent.com/mistabra-labs/drongo/main/docs/assets/cards/gis.jpg" alt="Ready for GIS" width="100%"></a><br>
+<b>Ready for GIS</b><br>
+UTM, ITM or any EPSG system. Frames as GeoTIFF / Cloud-Optimized GeoTIFF; footprints, track and detections as GeoParquet.
+</td>
+</tr>
+<tr>
+<td width="33%" valign="top">
+<a href="#7-live-telemetry"><img src="https://raw.githubusercontent.com/mistabra-labs/drongo/main/docs/assets/cards/live.jpg" alt="Recorded or live" width="100%"></a><br>
+<b>Recorded or live</b><br>
+DJI SRT, metadata embedded in MP4/MOV (pure Python) or live packets. Frames ahead of the newest telemetry are extrapolated; about 3 ms per 4K frame.
+</td>
+<td width="33%" valign="top">
+<a href="#9-check-a-clip-before-trusting-it"><img src="https://raw.githubusercontent.com/mistabra-labs/drongo/main/docs/assets/cards/verify.jpg" alt="Checked against the video" width="100%"></a><br>
+<b>Checked against the video</b><br>
+Compares the image motion the telemetry predicts with the motion in the video, and finds the telemetry clock offset.
+</td>
+<td width="33%" valign="top">
+<a href="https://github.com/mistabra-labs/drongo/blob/main/docs/testing.md#demo-clips"><img src="https://raw.githubusercontent.com/mistabra-labs/drongo/main/docs/assets/cards/synthetic.jpg" alt="Flights with known answers" width="100%"></a><br>
+<b>Flights with known answers</b><br>
+Rendered clips with exact ground truth and configurable GPS noise, compass bias and clock offset, to test your own pipeline.
+</td>
+</tr>
+</table>
+
+The core needs only numpy and is fully typed; OpenCV and the GIS libraries are optional extras.
+Unreadable or impossible telemetry is rejected and explained, reader by reader.
+
+<sub>Images: a Google Earth Studio render of Marine Park, Brooklyn (imagery: Google Earth); map &copy; OpenStreetMap
+contributors; a synthetic city rendered by drongo's test tools.</sub>
+
+## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mistabra-labs/drongo/main/docs/assets/how-it-works-dark.svg">
+    <img src="https://raw.githubusercontent.com/mistabra-labs/drongo/main/docs/assets/how-it-works-light.svg" alt="Left: a drone camera's rays meeting flat ground, one pixel's ray ending at a ground point, and the frame footprint. Right: SRT, embedded MP4 metadata or live packets feed one TelemetryTrack per flight, which gives a FrameGeometry per frame, which yields coordinates, footprints and GIS files." width="900">
+  </picture>
+</p>
+
+Telemetry from any source becomes one `TelemetryTrack` per flight, which gives the pose at any video
+time. For each frame, a `FrameGeometry` models the camera at that pose and intersects each pixel's
+ray with the ground; every result &mdash; coordinates, footprints, ground resolution, homographies,
+GIS files &mdash; comes from that one model.
+
 ## Why drongo
 
 Almost every application that analyses drone video needs this geometry, and most write their own.
@@ -48,28 +107,6 @@ interpolated from 359&deg; to 1&deg; through 180&deg;; proprietary metadata deco
 field map and passed on unchecked; and no way to tell any of this from plausible-looking numbers.
 drongo does the geometry once, exactly, with tests &mdash; and checks the telemetry against the
 video itself.
-
-## Features
-
-- **One exact camera model** for every attitude: pixel &rarr; ground by ray&ndash;plane
-  intersection, ground &rarr; pixel, plane homographies, horizon, footprints clipped below it,
-  ground sample distance, off-nadir angle. Points above the ground are handled by giving their height.
-- **Telemetry in**: DJI SRT sidecars (all known layouts), DJI metadata embedded in MP4/MOV
-  (pure Python, no ffmpeg or exiftool), a live packet decoder, or your own source through a
-  two-method reader interface. Impossible values are rejected and counted, and a missing or
-  unreadable source is explained, reader by reader.
-- **Live use**: append telemetry as it arrives; frames that are ahead of the newest telemetry are
-  placed by extrapolating the recent motion. A 4K frame's geometry, 100 projected points and
-  24 tile footprints cost about 3 ms.
-- **GIS outputs**: coordinates in UTM, ITM (Israel) or any EPSG system; frames rectified onto the
-  map grid as GeoTIFF / Cloud-Optimized GeoTIFF, with pose and uncertainty in the file metadata;
-  footprints, camera track and detections as GeoParquet for QGIS, DuckDB and geopandas.
-  `python -m drongo.gis` exports a whole clip.
-- **Diagnostics**: one command produces an HTML report for a clip &mdash; telemetry sanity checks,
-  telemetry-vs-video consistency, the telemetry clock offset, and frames draped on satellite imagery.
-- **Synthetic flights with known answers** for testing your own pipeline: rendered video plus SRT
-  or embedded telemetry, with configurable noise, bias and clock offset.
-- **Small and typed**: the core depends only on numpy; OpenCV and the GIS libraries are optional.
 
 ## Installation
 
