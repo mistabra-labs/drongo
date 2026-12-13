@@ -31,3 +31,8 @@ Thumbs.db
 !/testbed/synth/
 !/testbed/synth/**
 /testbed/synth/__pycache__/
+# local outputs of python -m drongo.gis, the composite and GIF tools
+gis_*/
+media/
+*.pgw
+*.aux.xml

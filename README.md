@@ -16,6 +16,12 @@
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-green"></a>
 </p>
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/mistabra-labs/drongo/main/docs/assets/drongo-demo.gif" alt="A drone clip next to a live map: the flight track, the frame's ground footprint and frames draped on the map, with telemetry plots" width="720"><br>
+  <sub>A 25 s flight at 3&times; speed: video with embedded DJI telemetry (left), where each frame lands on the map (right).
+  Made with <code>python -m testbed.harness.composite</code>. Imagery: Google Earth (rendered in Google Earth Studio); map: &copy; OpenStreetMap contributors.</sub>
+</p>
+
 ---
 
 **drongo** reads the telemetry that drones record with their video and gives you, for any frame,
@@ -55,17 +61,22 @@ video itself.
 - **Live use**: append telemetry as it arrives; frames that are ahead of the newest telemetry are
   placed by extrapolating the recent motion. A 4K frame's geometry, 100 projected points and
   24 tile footprints cost about 3 ms.
+- **GIS outputs**: coordinates in UTM, ITM (Israel) or any EPSG system; frames rectified onto the
+  map grid as GeoTIFF / Cloud-Optimized GeoTIFF, with pose and uncertainty in the file metadata;
+  footprints, camera track and detections as GeoParquet for QGIS, DuckDB and geopandas.
+  `python -m drongo.gis` exports a whole clip.
 - **Diagnostics**: one command produces an HTML report for a clip &mdash; telemetry sanity checks,
   telemetry-vs-video consistency, the telemetry clock offset, and frames draped on satellite imagery.
 - **Synthetic flights with known answers** for testing your own pipeline: rendered video plus SRT
   or embedded telemetry, with configurable noise, bias and clock offset.
-- **Small and typed**: the core depends only on numpy; OpenCV is optional.
+- **Small and typed**: the core depends only on numpy; OpenCV and the GIS libraries are optional.
 
 ## Installation
 
 ```bash
 pip install drongo-geo                 # core (numpy only)
 pip install "drongo-geo[cv]"           # + OpenCV: rectification, examples
+pip install "drongo-geo[gis,cv]"       # + UTM/ITM, GeoTIFF and GeoParquet export (pyproj, rasterio, pyarrow, shapely)
 pip install "drongo-geo[testbed]"      # + test suite, diagnostics and synthetic data tools
 ```
 
@@ -221,7 +232,42 @@ print("decoded", len(live), "samples; packet encoding:", decoder.encoding)
 Stamp packets and frames with the same clock. If your source already gives position and
 angles (an SDK, a ground station), skip the decoder: build `PoseSample`s and `append` them.
 
-### 8. Check a clip before trusting it
+### 8. GIS layers: ITM / UTM coordinates, GeoTIFF, GeoParquet (needs `[gis]`)
+
+```python
+from drongo import gis
+
+feet_itm = g.pixel_to_crs(feet, "itm")             # Israeli TM (EPSG:2039), metres; any EPSG code works
+corners_utm = g.footprint().to_crs("utm")          # 'utm' picks the zone from the position (EPSG:32636 here)
+print("detections in ITM:", feet_itm.round(1))
+
+# the frame, rectified onto the ITM grid, as a Cloud-Optimized GeoTIFF: drop it into QGIS on any basemap
+r = gis.export_frame_geotiff("frame_1s.tif", frames[j], g_j, crs="itm", max_range_m=200, cog=True)
+print(f"GeoTIFF {r.grid.width} x {r.grid.height} px at {r.grid.xres} m")
+
+# tables for DuckDB, geopandas, QGIS: footprints of the flight, and the detections
+gis.frames_to_geoparquet("footprints.parquet", provider, range(0, 3000, 500), W, H, crs="itm")
+gis.points_to_geoparquet("detections.parquet", lat_lon, {"width_m": width_m.tolist()}, crs="itm")
+```
+
+The same for a whole clip, from the command line:
+
+```bash
+python -m drongo.gis --video clip.mp4 --camera equiv_24mm --crs itm --every 1 --cog --out gis
+```
+
+It writes one GeoTIFF per second of video, `footprints.parquet`, `track.parquet` (the camera
+position per frame) and `summary.json`.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/mistabra-labs/drongo/main/docs/assets/qgis-marine-park.png" alt="Eight rectified frames with red footprint outlines and the camera track in QGIS over OpenStreetMap" width="720"><br>
+  <sub>The output of the command above for the clip at the top, opened in QGIS: eight GeoTIFF frames, their footprints
+  and the camera track from the GeoParquet files. Map: &copy; OpenStreetMap contributors.</sub>
+</p>
+
+ Details, conventions and accuracy: [docs/gis.md](https://github.com/mistabra-labs/drongo/blob/main/docs/gis.md).
+
+### 9. Check a clip before trusting it
 
 ```bash
 python -m testbed.harness.run_video --video clip.mp4 --camera equiv_24mm --out report
@@ -309,7 +355,7 @@ Measured on a laptop CPU, single thread, 4K frames:
 
 drongo is **pre-1.0**: the API may still change between minor versions. Planned for 1.0: plugin
 registration of readers, a frozen public API, and published sample clips per supported drone.
-After 1.0: MISB KLV and CSV readers, a terrain (DEM) ground model, GeoTIFF output, lens and
+After 1.0: MISB KLV and CSV readers, a terrain (DEM) ground model, mosaics of many frames, lens and
 heading-bias estimation from video. See [CHANGELOG.md](https://github.com/mistabra-labs/drongo/blob/main/CHANGELOG.md).
 
 ## Documentation
@@ -318,6 +364,7 @@ heading-bias estimation from video. See [CHANGELOG.md](https://github.com/mistab
 |---|---|
 | [docs/concepts.md](https://github.com/mistabra-labs/drongo/blob/main/docs/concepts.md) | Coordinate frames, camera model, how a pixel becomes a coordinate |
 | [docs/telemetry.md](https://github.com/mistabra-labs/drongo/blob/main/docs/telemetry.md) | Formats, live streams, clock offset, writing your own reader |
+| [docs/gis.md](https://github.com/mistabra-labs/drongo/blob/main/docs/gis.md) | UTM / ITM coordinates, GeoTIFF and GeoParquet export, the `drongo.gis` command |
 | [docs/diagnostics.md](https://github.com/mistabra-labs/drongo/blob/main/docs/diagnostics.md) | The clip report, the full check, how to read the numbers |
 | [docs/accuracy.md](https://github.com/mistabra-labs/drongo/blob/main/docs/accuracy.md) | Error budget, limits, what the checks can and cannot see |
 | [docs/api.md](https://github.com/mistabra-labs/drongo/blob/main/docs/api.md) | Public API reference |

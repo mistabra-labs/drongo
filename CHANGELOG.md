@@ -5,6 +5,22 @@ and the project uses [Semantic Versioning](https://semver.org/) (pre-1.0: minor 
 
 ## [Unreleased]
 
+### Added
+- `drongo.gis` (optional extra `[gis]`: pyproj, rasterio, pyarrow, shapely):
+  - Coordinates in UTM (zone chosen from the position), ITM (EPSG:2039) or any EPSG system:
+    `FrameGeometry.pixel_to_crs` / `crs_to_pixel`, `Footprint.to_crs`, `Projector`, `to_crs` / `from_crs`;
+    `drongo.utm_crs_for` (pure Python). `Projector.operation_at` reports the datum transformation and
+    its accuracy (ITM: 0.5 m).
+  - `export_frame_geotiff`: a frame rectified directly onto the target CRS grid (meridian convergence
+    and scale handled), lens distortion removed, sky and out-of-range area transparent, GeoTIFF or
+    Cloud-Optimized GeoTIFF, pose and uncertainty in the metadata. Building blocks `grid_for_frame`,
+    `rectify_to_grid`, `write_geotiff`, `RasterGrid`.
+  - GeoParquet 1.1 tables: `frames_to_geoparquet` (footprint polygons or camera points with pose, GSD,
+    area, uncertainties), `points_to_geoparquet` (detections), `write_geoparquet`, `read_geoparquet`.
+  - `python -m drongo.gis`: a whole clip to per-frame GeoTIFFs, `footprints.parquet`, `track.parquet`
+    and `summary.json`.
+- Extras `[gis]` and `[all]`; `[testbed]` now includes the GIS libraries. Docs: `docs/gis.md`.
+
 ## [0.2.1] - 2026-12-13
 
 ### Added

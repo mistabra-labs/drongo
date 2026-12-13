@@ -27,6 +27,7 @@ $env:DRONGO_SAMPLES="D:\clips"; pytest testbed/tests/test_dji_embedded.py testbe
 | Geodesy and camera | `test_camera_frames.py` | Local frame vs geodesic; aspect-derived intrinsics; distortion round trip |
 | Independent check | `test_synthetic.py` | Rendered video: image-measured motion matches telemetry; injected biases and offsets behave as predicted; diagnostics find an injected offset |
 | Demo clips | `test_demo_clips.py` | Flight dynamics within limits; colour render places ground points, roofs and tree crowns where the geometry says; embedded track added to real H.264 video (moov first or last) reads back exactly and leaves the frames unchanged |
+| GIS outputs | `test_gis.py` | UTM zone choice matches pyproj's database; ITM / UTM round trips and scale; GeoTIFFs of a coordinate image read back with rasterio land within 0.05 px of the independent projection, in UTM, ITM, WGS84 and Web Mercator, with height and lens distortion; meridian convergence visible in the grid; RGB order, alpha, COG layout, metadata; GeoParquet metadata, CRS, areas, readable by geopandas; the `python -m drongo.gis` command on a rendered clip |
 | Documentation | `test_readme.py`, `test_examples.py` | Every Quick start block and both example scripts run and give correct results |
 
 Synthetic tests render frames from a procedural ground texture with exact poses, so the true answer

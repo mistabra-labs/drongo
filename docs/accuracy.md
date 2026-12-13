@@ -45,6 +45,9 @@ Typical consumer drone (no RTK), 85 m above takeoff:
 - **Occlusion** is not modelled: a footprint is what the camera points at, not what it can see.
 - **Rolling shutter** is not modelled; fast rotation skews frames slightly.
 - **Camera presets** are nominal specifications; calibrate for accuracy-critical work.
+- **Coordinate systems** (`drongo.gis`): UTM conversions are exact to millimetres. ITM goes through
+  a WGS84 &rarr; Israel 1993 datum shift with a stated accuracy of 0.5 m. Exported GeoTIFFs are warped
+  with one homography per frame, accurate to about 1 mm over 300 m (the file records the value).
 
 A terrain (DEM) ground model, and later a surface model with buildings, are on the roadmap; the
 `GroundModel` interface is already in place for them.
