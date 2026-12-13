@@ -145,3 +145,22 @@ def test_open_telemetry_explains_failure(tmp_path):
     diag = []
     assert open_telemetry(tmp_path / "a.mp4", tmp_path / "missing.SRT", diagnostics=diag) is None
     assert "does not exist" in diag[0]
+
+
+def test_srt_without_rel_alt_or_gimbal_uses_abs_alt_and_says_what_it_assumed():
+    """Exports from other tools (e.g. Google Earth Studio converters) may carry
+    only latitude, longitude and abs_alt. Height must come from abs_alt, not
+    silently be 0 m (which leaves no ground footprint)."""
+    from drongo.telemetry import DjiSrtReader
+    blocks = [f"{i + 1}\n00:00:0{i},000 --> 00:00:0{i},033\n"
+              f"[latitude: 40.5976{i}] [longitude: -73.919024] [abs_alt: {345 - 10 * i}.000]\n" for i in range(3)]
+    tr = DjiSrtReader(ground_msl_m=5.0).read_text("\n".join(blocks))
+    assert [round(p.alt_agl_m, 1) for p in tr] == [340.0, 330.0, 320.0]
+    assert any("no rel_alt" in n for n in tr.notes)
+    assert any("no gb_pitch" in n for n in tr.notes) and any("no gb_yaw" in n for n in tr.notes)
+    assert tr.with_time_offset(100).notes == tr.notes
+    # a normal DJI SRT has no notes
+    full = ("1\n00:00:00,000 --> 00:00:00,033\n[latitude: 40.1] [longitude: -73.9] "
+            "[rel_alt: 50.0 abs_alt: 60.0] [gb_yaw: 10 gb_pitch: -45 gb_roll: 0]\n")
+    tr2 = DjiSrtReader().read_text(full)
+    assert tr2.notes == [] and list(tr2)[0].alt_agl_m == 50.0

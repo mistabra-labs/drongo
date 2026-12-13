@@ -5,6 +5,20 @@ and the project uses [Semantic Versioning](https://semver.org/) (pre-1.0: minor 
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-13
+
+### Added
+- `testbed.synth.from_ges`: DJI telemetry (SRT and embedded) and camera json for Google Earth Studio
+  renders, from the GES 3D tracking export (camera position, rotation and field of view per frame).
+  Procedure in `docs/google-earth-studio.md`. Composite: `--camera-json` reads the camera written by
+  `from_ges` / `from_overlay`.
+
+### Fixed
+- SRT files with `abs_alt` but no `rel_alt` no longer get a height of 0 m (no footprint, no GSD):
+  height is `abs_alt` minus `DjiSrtReader(ground_msl_m=...)` (composite: `--ground-msl`). Fields the
+  reader had to assume (height, camera pitch, camera yaw) are listed in `TelemetryTrack.notes` and in
+  `open_telemetry` diagnostics; the composite prints them and marks assumed gimbal angles.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added

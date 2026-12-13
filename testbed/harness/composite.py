@@ -27,6 +27,7 @@ visible check of the georeferencing.
 from __future__ import annotations
 
 import argparse
+import json
 import math
 from pathlib import Path
 from typing import Optional
@@ -35,6 +36,8 @@ import cv2
 import numpy as np
 
 from drongo import CameraModel, TelemetryPoseProvider, open_telemetry
+from drongo.dji_embedded import DjiEmbeddedReader
+from drongo.telemetry import DjiSrtReader
 
 from ..synth.encode import VideoWriter
 from .run_video import draw_grid
@@ -98,7 +101,8 @@ class Text:
 # ---------------------------------------------------------------------------- data
 
 class Clip:
-    def __init__(self, video: Path, srt: Optional[Path], camera: CameraModel, offset_ms: float = 0.0):
+    def __init__(self, video: Path, srt: Optional[Path], camera: CameraModel, offset_ms: float = 0.0,
+                 ground_msl_m: float = 0.0):
         self.cap = cv2.VideoCapture(str(video))
         if not self.cap.isOpened():
             raise SystemExit(f"cannot open {video}")
@@ -107,9 +111,14 @@ class Clip:
         self.w = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         self.h = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         diag: list[str] = []
-        self.track = open_telemetry(video, srt, diagnostics=diag)
+        self.track = open_telemetry(video, srt, diagnostics=diag,
+                                    readers=[DjiSrtReader(ground_msl_m=ground_msl_m), DjiEmbeddedReader()])
         if self.track is None:
             raise SystemExit("no telemetry found:\n  " + "\n  ".join(diag))
+        self.notes = list(getattr(self.track, "notes", []))
+        for n in self.notes:
+            print(f"    telemetry: {n}", flush=True)
+        self.gimbal_assumed = any(n.startswith(("no gb_pitch", "no gb_yaw")) for n in self.notes)
         self.camera = camera
         self.offset_ms = offset_ms
         self.prov = TelemetryPoseProvider(self.track, camera, extrapolate_ms=100)
@@ -407,7 +416,8 @@ class Readout:
         spd = float(np.interp(self.clip.t_tel(i), self.clip.t, self.clip.speed))
         rows = [("time", f"{t:7.2f} s   frame {i}"), ("position", f"{p.lat_deg:.6f}, {p.lon_deg:.6f}"),
                 ("altitude", f"{p.alt_agl_m:6.1f} m AGL"), ("speed", f"{spd:6.1f} m/s"),
-                ("gimbal", f"yaw {p.gimbal_yaw_deg % 360:5.1f}  pitch {p.gimbal_pitch_deg:5.1f}  roll {p.gimbal_roll_deg:4.1f}")]
+                ("gimbal" + (" (assumed)" if self.clip.gimbal_assumed else ""),
+                 f"yaw {p.gimbal_yaw_deg % 360:5.1f}  pitch {p.gimbal_pitch_deg:5.1f}  roll {p.gimbal_roll_deg:4.1f}")]
         if g is not None:
             w, h = g.img_size
             gsd = float(g.gsd_m_per_px(np.array([[w / 2, h / 2]]))[0]) if g._row_ok(h / 2) else float("nan")
@@ -435,8 +445,9 @@ def compose(video: Path, camera: CameraModel, out: Path, srt: Optional[Path] = N
             start_s: float = 0.0, end_s: Optional[float] = None, offset_ms: float = 0.0,
             max_range_m: float = 600.0, mosaic_every_s: float = 0.5, grid: bool = False,
             title: Optional[str] = None, proc_w: int = 960, crf: int = 21, progress: bool = True,
-            basemap_source: Optional[str] = "osm", tile_cache: Optional[Path] = None) -> Path:
-    clip = Clip(video, srt, camera, offset_ms)
+            basemap_source: Optional[str] = "osm", tile_cache: Optional[Path] = None,
+            ground_msl_m: float = 0.0) -> Path:
+    clip = Clip(video, srt, camera, offset_ms, ground_msl_m)
     W, H = size
     vw_w = int(round(W * 2 / 3)) // 2 * 2
     vh = int(round(vw_w * 9 / 16)) // 2 * 2
@@ -490,6 +501,8 @@ def main(argv=None):
     ap.add_argument("--camera", default="equiv_24mm", help=f"preset: {CameraModel.presets()}")
     ap.add_argument("--sensor-w-mm", type=float, help="custom camera: sensor width (with --focal-mm)")
     ap.add_argument("--focal-mm", type=float, help="custom camera: focal length")
+    ap.add_argument("--camera-json", type=Path,
+                    help="camera from a json with sensor_w_mm and focal_mm (as written by from_overlay / from_ges)")
     ap.add_argument("--out", type=Path, help="default: <video>_composite.mp4 next to the video")
     ap.add_argument("--size", default="1920x1080", help="output WxH")
     ap.add_argument("--start", type=float, default=0.0, help="seconds")
@@ -506,16 +519,23 @@ def main(argv=None):
     ap.add_argument("--basemap-url", help="custom XYZ tile URL template with {z} {x} {y} (overrides --basemap)")
     ap.add_argument("--tile-cache", type=Path, help="tile cache folder (default ~/.cache/drongo/tiles)")
     ap.add_argument("--title", help="caption over the video (default: none)")
+    ap.add_argument("--ground-msl", type=float, default=0.0,
+                    help="ground height above sea level (m); used only when the SRT has abs_alt but no rel_alt")
     ap.add_argument("--crf", type=int, default=21)
     a = ap.parse_args(argv)
     w, h = (int(v) for v in a.size.lower().split("x"))
     out = a.out or a.video.with_name(a.video.stem + "_composite.mp4")
     every = a.mosaic_every if a.mosaic_every > 0 else 1e9
-    cam = (CameraModel(a.sensor_w_mm, a.focal_mm) if a.sensor_w_mm and a.focal_mm
-           else CameraModel.preset(a.camera))
+    if a.camera_json:
+        cj = json.loads(a.camera_json.read_text(encoding="utf-8"))
+        cam = CameraModel(float(cj["sensor_w_mm"]), float(cj["focal_mm"]))
+    elif a.sensor_w_mm and a.focal_mm:
+        cam = CameraModel(a.sensor_w_mm, a.focal_mm)
+    else:
+        cam = CameraModel.preset(a.camera)
     compose(a.video, cam, out, a.srt, (w, h), a.start, a.end, a.offset_ms,
             a.max_range, every, a.grid, a.title, crf=a.crf, basemap_source=a.basemap_url or a.basemap,
-            tile_cache=a.tile_cache)
+            tile_cache=a.tile_cache, ground_msl_m=a.ground_msl)
     print(f"wrote {out}")
 
 

@@ -102,6 +102,11 @@ python -m testbed.synth.from_overlay --video "Yuneec Q500 4K - Telemetry Overlay
     --start 180 --end 240 --name yuneec_q500_bergstrasse --out demo_clips/overlay
 ```
 
+Google Earth Studio renders make realistic clips of any place with exact camera poses:
+`testbed.synth.from_ges` turns the GES 3D tracking export into DJI telemetry and a camera json.
+The whole procedure, from GES project to composite video, is in
+[google-earth-studio.md](google-earth-studio.md).
+
 OCR of a HUD font over live footage misreads often (3/5, 1/4, lost minus signs), sometimes for
 seconds at a time, so readings are accepted only if well formed, physically possible (a run of
 readings that jumps away from the rest faster than an aircraft can move is dropped), consistent

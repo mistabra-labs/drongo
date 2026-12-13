@@ -44,6 +44,7 @@ class TelemetryTrack:
     def __init__(self, samples: Iterable[PoseSample] = (), time_offset_ms: int = 0, *,
                  extrapolation: str = "linear", baseline_ms: int = 300,
                  positions: str = "fixes", max_hold_ms: int = 500) -> None:
+        self.notes: list[str] = []            # what the reader had to assume (missing fields)
         if extrapolation not in self.EXTRAPOLATION_MODES:
             raise ValueError(f"extrapolation must be one of {self.EXTRAPOLATION_MODES}")
         self._s: list[PoseSample] = sorted(samples, key=lambda s: s.t_ms)
@@ -71,8 +72,10 @@ class TelemetryTrack:
         self._add_knot(sample)
 
     def with_time_offset(self, offset_ms: int) -> "TelemetryTrack":
-        return TelemetryTrack(self._s, offset_ms, extrapolation=self.extrapolation, baseline_ms=self.baseline_ms,
+        tr = TelemetryTrack(self._s, offset_ms, extrapolation=self.extrapolation, baseline_ms=self.baseline_ms,
                             positions=self.positions, max_hold_ms=self.max_hold_ms)
+        tr.notes = list(self.notes)
+        return tr
 
     # ---- properties
     @property
@@ -253,8 +256,11 @@ def parse_srt_block(text: str, t_ms: int, default_pitch_deg: float = -90.0) -> O
 class DjiSrtReader:
     kind = TelemetrySourceKind.DJI_SRT_B
 
-    def __init__(self, default_pitch_deg: float = -90.0) -> None:
+    def __init__(self, default_pitch_deg: float = -90.0, ground_msl_m: float = 0.0) -> None:
+        """ground_msl_m: ground height above sea level, used only when the SRT
+        gives abs_alt but no height above take-off/ground (rel_alt)."""
         self.default_pitch_deg = default_pitch_deg
+        self.ground_msl_m = ground_msl_m
 
     @staticmethod
     def candidates(video: Optional[Path]) -> list[Path]:
@@ -291,6 +297,7 @@ class DjiSrtReader:
     def read_text(self, text: str) -> TelemetryTrack:
         out = []
         self.last_stats = {"blocks": 0, "with_timecode": 0, "with_gps": 0, "first_body": None}
+        n_height = n_pitch = n_yaw = 0
         text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
         for block in re.split(r"\n\s*\n", text.strip()):
             lines = block.strip().splitlines()
@@ -308,8 +315,30 @@ class DjiSrtReader:
             s = parse_srt_block(body, _tc_ms(*_TC_RE.search(lines[tc_line]).groups()[:4]), self.default_pitch_deg)
             if s:
                 self.last_stats["with_gps"] += 1
+                plain = re.sub(r"<[^>]+>", "", body)
+                has_height = bool(_ALT_RE.search(plain) or _H_AGL_RE.search(plain))
+                n_height += has_height
+                n_pitch += bool(_PITCH_RE.search(plain))
+                n_yaw += bool(_YAW_RE.search(plain))
                 out.append(s)
-        return TelemetryTrack(out)
+        notes = []
+        if out and n_height == 0:
+            if all(s.alt_msl_m is not None for s in out):
+                g = self.ground_msl_m
+                out = [s.with_(alt_agl_m=s.alt_msl_m - g) for s in out]
+                notes.append(f"no rel_alt: height above ground taken as abs_alt - {g:g} m "
+                             f"(ground height assumed; set ground_msl_m)")
+            else:
+                notes.append("no height in the SRT: height above ground assumed 0 m, no ground footprint")
+        if out and n_pitch == 0:
+            notes.append(f"no gb_pitch: camera pitch assumed {self.default_pitch_deg:g} deg"
+                         + (" (straight down)" if self.default_pitch_deg == -90 else ""))
+        if out and n_yaw == 0:
+            notes.append("no gb_yaw: camera yaw assumed 0 deg (north)")
+        tr = TelemetryTrack(out)
+        tr.notes = notes
+        self.last_stats["notes"] = notes
+        return tr
 
 
 def open_telemetry(video: Optional[Path], sidecar: Optional[Path] = None, *,
@@ -336,6 +365,8 @@ def open_telemetry(video: Optional[Path], sidecar: Optional[Path] = None, *,
             tr = r.read(video, sidecar)
             if len(tr):
                 note(r, f"OK, {len(tr)} samples")
+                for n in getattr(tr, "notes", []):
+                    note(r, f"assumed: {n}")
                 return tr
             stats = getattr(r, "last_stats", None)
             note(r, f"read but 0 samples{f' {stats}' if stats else ''}")
