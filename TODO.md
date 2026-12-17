@@ -1,6 +1,89 @@
 # TODO
 
-## Synthetic clips from real-world map data (Google Maps Platform)
+Priorities: **P1** improves position accuracy for every user; **P2** opens drongo to more drones
+and to live use; **P3** is useful but can wait.
+
+## P1: accuracy
+
+### 1. Camera table and camera sidecar
+Nominal presets in `camera.py` are few, have no distortion, and a wrong field of view gives a scale
+error of several percent (see docs/accuracy.md; a cropped 24 mm-equivalent clip read as full-frame
+was off by 14° HFOV).
+- Grow the table: DJI consumer and enterprise models (Mini 3/4, Air 3, Mavic 3 tele, M3E/M3T,
+  M30, Matrice 4), plus a few non-DJI (Parrot ANAFI, Autel EVO II, Skydio X10).
+- Store per entry: sensor size, focal length, distortion (k1, k2, p1, p2) where published,
+  and the crop each video mode applies (16:9 from 4:3, 4K vs 2.7K, digital zoom).
+- `resolve_camera(track, img_w, img_h)`: pick the entry from the model name in the telemetry
+  when present, else a documented default with a warning.
+- A `<video stem>.camera.json` sidecar format in drongo (read and write), which overrides the
+  table for a calibrated camera or a cropped clip.
+- Optional: a calibration helper from a checkerboard video (OpenCV extra).
+
+### 2. Terrain ground model (DEM)
+`GroundModel` already allows non-planar ground; only `FlatGround` exists. Over hills the flat
+assumption gives about 12% scale error per 10 m of height difference.
+- `DemGround`: a `GroundModel` that samples a DEM raster (rasterio, already in the `gis` extra),
+  bilinear, cached per tile; `is_planar = False`.
+- Height reference: anchor the takeoff point to the DEM height there, or use the absolute
+  altitude when the source gives it; handle geoid vs ellipsoid heights (EGM96 / EGM2008) and say
+  which one each reader reports.
+- Helper (CLI) to cut a DEM for a flight's bounding box from a local file; document where to get
+  free global DEMs (Copernicus GLO-30, SRTM) and national ones.
+- Homography-based functions stay planar: document that they use the local mean height, and
+  add a warning when the DEM range under a frame is large.
+- Tests on the testbed's procedural terrain, where the true surface is known.
+
+### 3. Field accuracy check
+docs/accuracy.md has an error budget and self-consistency tests, not field measurements.
+- A script that takes a clip, its telemetry and a CSV of surveyed points (lat, lon, optional
+  height) with their pixel positions in chosen frames, and reports horizontal error
+  (median, 90th percentile), split by nadir vs oblique and flat vs DEM.
+- Publish the results for at least one real flight in docs/accuracy.md.
+
+## P2: more telemetry sources and live use
+
+All readers return a `TelemetryTrack` through the existing `TelemetryReader` protocol.
+
+### 4. Generic CSV reader
+- Documented column schema (time, lat, lon, altitude and its reference, drone yaw/pitch/roll,
+  gimbal yaw/pitch/roll, optional uncertainties), with a units and reference header.
+- Clock-sync helper for logs recorded apart from the video: GPS/UTC time when both carry it,
+  a manual offset, or an estimate from a turn (heading change vs image rotation).
+- Cheapest way to support any drone whose log can be exported.
+
+### 5. Live telemetry
+- A `LivePoseProvider`: samples pushed in as they arrive (ring buffer), same `PoseProvider`
+  interface, interpolation by time, bounded extrapolation with growing uncertainty.
+- Transport stays outside drongo; document a simple JSON-over-UDP/WebSocket message that a
+  ground-station or controller app can send.
+
+### 6. MISB ST 0601 KLV
+- Reader for KLV metadata in MPEG-TS (sensor position, platform and sensor angles, field of
+  view, frame centre), the standard on many gimbal payloads.
+- Writer: export a flight's poses as KLV muxed with the video, so DJI flights open in tools that
+  expect KLV (ATAK, ArcGIS Full Motion Video, QGIS video plugins).
+- Test with public KLV sample files.
+
+### 7. MAVLink logs
+- ArduPilot `.bin` / `.tlog` (pymavlink, LGPL: optional extra) and PX4 `.ulg` (pyulog, BSD).
+- Gimbal attitude from MOUNT_STATUS / GIMBAL_DEVICE_ATTITUDE_STATUS; camera trigger messages
+  (CAM / CAMERA_FEEDBACK) to align with video.
+
+## P3
+
+### 8. More vendors
+- Parrot ANAFI timed metadata in MP4.
+- Autel subtitle (SRT-like) files.
+
+### 9. Uncertainty defaults per source
+- Default GPS, heading, gimbal and clock sigmas per reader and model, so `PoseEstimate` and
+  `en_covariance` report realistic error ellipses without user tuning.
+
+### 10. Point exports
+- GeoJSON and Cursor on Target (CoT) XML for located points, next to the GeoParquet export.
+
+## Later: synthetic clips from real-world map data (Google Maps Platform)
+
 
 Render simulated flights over real places instead of (or alongside) the procedural terrains in
 `testbed/synth/terrain.py`, using the Google Maps Platform integration in Google AI Studio
