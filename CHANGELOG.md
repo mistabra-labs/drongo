@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/) (pre-1.0: minor 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
 ### Added
 - `drongo.gis` (optional extra `[gis]`: pyproj, rasterio, pyarrow, shapely):
   - Coordinates in UTM (zone chosen from the position), ITM (EPSG:2039) or any EPSG system:

@@ -9,7 +9,7 @@ from .dji_embedded import DjiEmbeddedReader, DjiPacketDecoder, iter_dji_packets
 from .gis.crs import utm_crs_for
 from .types import PoseSample, PoseSigma, TelemetrySourceKind, lerp_angle_deg, wrap_deg
 
-__version__ = "0.3.0.dev0"
+__version__ = "0.3.0"
 
 __all__ = [
     "CameraModel", "Intrinsics", "FlatGround", "GroundModel", "LocalFrame",
